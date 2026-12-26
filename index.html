@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Ruler — gate your own measurements</title>
+<meta name="description" content="Paste a measurement. Seven checks decide whether it may carry a verdict at all. Runs in your browser, nothing leaves the page.">
+<style>
+:root{--bg:#02070c;--bg2:#060e18;--panel:#081320;--ink:#e9f2f6;--soft:#aebecb;--muted:#6f8698;--cyan:#49e8c8;--gold:#ffcf6a;--red:#ff6b6b;--line:rgba(255,255,255,.09);--line2:rgba(255,255,255,.055);--mono:ui-monospace,'JetBrains Mono',Consolas,monospace;--disp:Georgia,'Times New Roman',serif}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1060px;margin:0 auto;padding:0 20px}
+a{color:var(--cyan)}
+code{font:500 .88em var(--mono);color:var(--cyan)}
+.eye{font:11px/1 var(--mono);letter-spacing:.32em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
+h1{font-family:var(--disp);font-weight:400;font-size:clamp(38px,7.5vw,78px);line-height:1;letter-spacing:-.02em;margin:0}
+h1 em{color:var(--cyan);font-style:italic}
+.sub{font-size:clamp(16px,2.2vw,20px);color:var(--soft);max-width:54ch;margin:22px 0 0}
+header{padding:70px 0 40px;background:radial-gradient(120% 90% at 72% 10%,#0a1826 0%,var(--bg) 60%)}
+section{padding:44px 0;border-top:1px solid var(--line2)}
+h2{font-family:var(--disp);font-weight:400;font-size:clamp(25px,4.2vw,38px);margin:0 0 8px}
+.lead{color:var(--soft);max-width:66ch;margin:0 0 18px}
+/* THE PRODUCT, first screen */
+.tool{border:1px solid var(--line);border-radius:16px;background:var(--panel);padding:22px;margin-top:34px}
+.tool h3{margin:0 0 4px;font:600 13px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+textarea{width:100%;min-height:230px;margin-top:12px;padding:15px;border-radius:11px;border:1px solid var(--line);background:#040b13;color:var(--ink);font:12.5px/1.6 var(--mono);resize:vertical}
+textarea:focus{outline:2px solid var(--cyan);outline-offset:1px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}
+button{padding:13px 24px;border-radius:999px;border:0;background:var(--cyan);color:#021310;font:700 14px system-ui;cursor:pointer}
+button.ghost{background:none;border:1px solid var(--line);color:var(--ink);font-weight:500}
+button.ghost:hover{border-color:var(--cyan);color:var(--cyan)}
+select{padding:11px 13px;border-radius:9px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);font:12.5px var(--mono)}
+.verdict{margin-top:20px;border-radius:13px;padding:20px;border:1px solid var(--line);display:none}
+.verdict.MEASURED{border-color:var(--cyan);background:rgba(73,232,200,.06)}
+.verdict.RULER-FAULT{border-color:var(--gold);background:rgba(255,207,106,.06)}
+.verdict.VOID{border-color:var(--red);background:rgba(255,107,107,.06)}
+.verdict.IDENTITY{border-color:var(--muted);background:rgba(255,255,255,.03)}
+.vhead{font-family:var(--disp);font-size:clamp(28px,5vw,44px);line-height:1}
+.MEASURED .vhead{color:var(--cyan)}.RULER-FAULT .vhead{color:var(--gold)}.VOID .vhead{color:var(--red)}.IDENTITY .vhead{color:var(--soft)}
+.says{color:var(--soft);margin-top:6px}
+.kband{font:12.5px var(--mono);color:var(--muted);margin-top:12px}
+.kband b{color:var(--cyan)}
+.chk{margin-top:16px;border-top:1px solid var(--line2);padding-top:14px}
+.c{display:grid;grid-template-columns:22px 118px 1fr;gap:10px;padding:9px 0;border-bottom:1px solid var(--line2);font-size:13.5px;align-items:start}
+.c:last-child{border:0}
+.c .m{font:600 15px var(--mono);line-height:1.2}
+.c.pass .m{color:var(--cyan)}.c.fail .m{color:var(--red)}.c.skip .m{color:var(--muted)}
+.c .n{font:12px var(--mono);color:var(--soft);padding-top:2px}
+.c .w{color:var(--soft);line-height:1.45}
+.c.skip .w{color:var(--muted);font-style:italic}
+.c .seed{display:block;margin-top:5px;font:11px var(--mono);color:var(--muted)}
+.seven{display:grid;grid-template-columns:repeat(auto-fit,minmax(252px,1fr));gap:12px;margin-top:20px}
+.s{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--panel)}
+.s h4{margin:0;font:600 13px var(--mono);color:var(--cyan);letter-spacing:.04em}
+.s p{margin:8px 0 0;font-size:13.5px;color:var(--soft)}
+.s .was{display:block;margin-top:9px;font:11.5px var(--mono);color:var(--muted)}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:13.5px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line2);vertical-align:top}
+th{font:600 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+td.v{font:600 12px var(--mono)}
+.VOIDt{color:var(--red)}.RFt{color:var(--gold)}.IDt{color:var(--soft)}
+details{border:1px solid var(--line);border-radius:11px;padding:14px 16px;margin-top:11px;background:var(--panel)}
+summary{cursor:pointer;font-weight:600}
+details p,details li{color:var(--soft);font-size:14px}
+footer{padding:50px 0 64px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+footer b{display:block;color:var(--soft);font-weight:500;margin-top:10px}
+</style></head><body>
+
+<header><div class="wrap">
+  <p class="eye">a gate on measurements</p>
+  <h1>The <em>Ruler</em></h1>
+  <p class="sub">Paste a measurement. Seven checks decide whether it is allowed to carry a verdict at all — and a check with nothing to check says <em>not run</em>, never <em>passed</em>.</p>
+</div></header>
+
+<main class="wrap">
+
+<!-- THE PRODUCT · first screen, working on your own data -->
+<div class="tool">
+  <h3>Your measurement</h3>
+  <div class="row">
+    <select id="ex">
+      <option value="clean">an example that passes</option>
+      <option value="l06">a cost that rose while the work grew</option>
+      <option value="ultraseed">a constant that beat no rival</option>
+      <option value="binder">a classifier that lost to a control</option>
+      <option value="sodor">an operation that commutes</option>
+      <option value="identity">a result true by construction</option>
+    </select>
+    <button class="ghost" id="load">Load it</button>
+  </div>
+  <textarea id="in" spellcheck="false"></textarea>
+  <div class="row">
+    <button id="run">Rule on it</button>
+    <button class="ghost" id="save">Export the verdict</button>
+    <span class="kband" id="hint">runs here in your browser · nothing is sent anywhere</span>
+  </div>
+  <div class="verdict" id="out"></div>
+</div>
+
+<section>
+  <h2>The seven checks</h2>
+  <p class="lead">Each one exists because a real measurement died on it. The line under each is the build it came from.</p>
+  <div class="seven">
+    <div class="s"><h4>◊ work</h4><p>The denominator must be the unit of <em>work</em>, not an incidental count. If the work per point moves and the measure does not divide by it, the measure reads <em>did more</em> as <em>cost more</em>.</p><span class="was">caught: energy "rose 1.55×" while replies per question went 9 → 18 → 27 → 36</span></div>
+    <div class="s"><h4>β saturation</h4><p>Every point must still be held by its substrate. A point whose capacity exceeds what it holds is measuring empty air.</p><span class="was">caught: 1,041 of 5,832 nodes empty at the deepest point measured</span></div>
+    <div class="s"><h4>ƒ precondition</h4><p>If the thing got worse at its job, no normalisation rescues it. A cheaper answer that is a worse answer is not cheaper.</p><span class="was">caught: recall falling 0.15 → 0.0625 underneath a cost reading</span></div>
+    <div class="s"><h4>Ω rivals</h4><p>The candidate must beat every rival by a margin fixed before the run — and the rivals must actually spread. If everything scores the same, the finding is the <em>absence</em> of a constant.</p><span class="was">caught: eight candidates all inside 0.23 of each other</span></div>
+    <div class="s"><h4>ψ control</h4><p>The measure must beat a matched, plausible-but-wrong control. An absurd control is no bar at all.</p><span class="was">caught: 611 bound by the real terms, 837 by ordinary software words</span></div>
+    <div class="s"><h4>№ commutes</h4><p>If the path through the operation gives the same answer as the path around it, the operation is a detour and its gain is zero.</p><span class="was">caught: 1.000000 with the step and 1.000000 without it</span></div>
+    <div class="s"><h4>₹ identity</h4><p>A quantity true by construction is never evidence. It gets reported as the definition it is.</p><span class="was">caught: a product that equals 1 because one term is defined as the other's inverse</span></div>
+  </div>
+</section>
+
+<section>
+  <h2>What it said about its own author</h2>
+  <p class="lead">Its first live job was ruling on the work of the person who built it. These are real verdicts on real results, each from the build that produced the numbers.</p>
+  <table>
+    <tr><th>the measurement</th><th>verdict</th><th>what the ruler said</th></tr>
+    <tr><td>a fold-depth energy claim</td><td class="v RFt">RULER-FAULT</td><td>work per point is not constant (9 → 18 → 27 → 36) and the measure does not divide by it</td></tr>
+    <tr><td>a φ-spacing claim</td><td class="v VOIDt">VOID</td><td>every candidate scores within 0.2276 of every other — the finding is the absence of a constant</td></tr>
+    <tr><td>a 7-way repository classifier</td><td class="v VOIDt">VOID</td><td>a constant classifier scores 201 of 222; so did this one. Ratio 1.00</td></tr>
+    <tr><td>a corpus-carries-the-schema claim</td><td class="v VOIDt">VOID</td><td>a decoy theme built to the same craft scored 105 against the real 139</td></tr>
+    <tr><td>a centre-node gain claim</td><td class="v IDt">IDENTITY</td><td>the operation commutes: with it 1, without it 1 — it is a detour</td></tr>
+    <tr><td>a conservation identity</td><td class="v IDt">IDENTITY</td><td>true by construction, and reported as a definition rather than a finding</td></tr>
+  </table>
+  <p class="lead" style="margin-top:18px">The third row is the one that matters: a classification built an hour after the ruler, voided by the ruler, before the number reached anyone.</p>
+</section>
+
+<section>
+  <h2>How it works</h2>
+  <details open><summary>What you paste</summary>
+    <p>A JSON object describing the measurement, not the data. <code>series</code> carries one entry per point with <code>work</code>, <code>capacity</code>, <code>holding</code> and <code>quality</code>. <code>candidate</code> and <code>rivals</code> carry errors, with <code>margin</code> and <code>spread</code> fixed in advance. <code>measured</code> and <code>controls</code> carry scores, one of them marked <code>plausible</code>. <code>withOp</code> and <code>withoutOp</code> test commutation. <code>claim.byConstruction</code> declares an identity. Leave out whatever you did not measure — the ruler reports it as not run rather than counting it.</p></details>
+  <details><summary>The four verdicts</summary>
+    <p><b>MEASURED</b> — everything checkable passed; this may carry a verdict. <b>RULER-FAULT</b> — the apparatus is wrong, not the thing: fix the ruler and measure again. <b>VOID</b> — it cannot tell its claim from a rival or a control. <b>IDENTITY</b> — true by construction, or the operation is a detour.</p></details>
+  <details><summary>The κ band</summary>
+    <p>Every verdict also carries a reading: how many checks were <em>held</em> out of those that could run, against 0.618. Above it the reading is resonant; below it, starved. A measurement is not graded all-or-nothing — it sits somewhere on the band, and the band is reported with the verdict.</p></details>
+  <details><summary>Determinism</summary>
+    <p>Pure and total. No clock, no network, no model, no dependencies. The same input gives the same verdict in this page, on a command line, or in anyone else's copy — and a hostile or empty input yields a verdict rather than a crash.</p></details>
+</section>
+
+</main>
+
+<footer class="wrap">
+  Runs entirely in this page. Nothing you paste is sent anywhere, and no model judges anything.
+  <b>Powered by the Konomi architecture, created by Thomas Frumkin.</b>
+  <b>DSI (Distributed Synthetic Intelligence) and GEP by Gary W. Floyd, Lumiea Systems Research Division — ThunderStruck Service LLC.</b>
+</footer>
+
+<script type="module">
+import { rule, PROVENANCE } from './kernel.mjs';
+
+const EX = {
+  clean: { name: 'a measurement that survives', series: [
+      { at: 'p0', work: 100, perWork: true, capacity: 64, holding: 64, quality: 0.81 },
+      { at: 'p1', work: 100, perWork: true, capacity: 64, holding: 64, quality: 0.84 }],
+    candidate: { error: 0.04 }, rivals: [{ name: 'rival A', error: 0.91 }, { name: 'rival B', error: 1.33 }], margin: 0.02, spread: 0.5,
+    measured: 920, controls: [{ name: 'adjacent-but-wrong', score: 110, plausible: true }], minRatio: 1.5,
+    withOp: 2.14, withoutOp: 1.0, claim: { what: 'the effect is real', byConstruction: false } },
+  l06: { name: 'a cost that rose while the work grew', series: [
+      { at: 'd0', work: 9, perWork: false, capacity: 8, holding: 8, quality: 0.15 },
+      { at: 'd1', work: 18, perWork: false, capacity: 72, holding: 72, quality: 0.0625 },
+      { at: 'd2', work: 27, perWork: false, capacity: 648, holding: 648, quality: 0.075 },
+      { at: 'd3', work: 36, perWork: false, capacity: 5832, holding: 4791, quality: 0.0625 }],
+    claim: { what: 'cost per unit of work falls as it folds deeper', byConstruction: false } },
+  ultraseed: { name: 'a constant that beat no rival', candidate: { error: 1.5905 },
+    rivals: [{ name: 'e/2', error: 1.5324 }, { name: 'root 2', error: 1.61 }, { name: 'three halves', error: 1.55 }, { name: 'two', error: 1.76 }, { name: 'pi/2', error: 1.58 }],
+    margin: 0.02, spread: 0.5, claim: { what: 'the series is spaced by a constant', byConstruction: false } },
+  binder: { name: 'a classifier that lost to a control', measured: 611,
+    controls: [{ name: 'absurd domain', score: 1, plausible: false }, { name: 'ordinary software words', score: 837, plausible: true }],
+    minRatio: 1.5, claim: { what: 'these repositories fill these slots', byConstruction: false } },
+  sodor: { name: 'an operation that commutes', withOp: 1.000000, withoutOp: 1.000000, commuteTol: 1e-6,
+    claim: { what: 'the centre step adds something', byConstruction: false } },
+  identity: { name: 'a result true by construction', claim: { what: 'the product of a number and its inverse is one', byConstruction: true } },
+};
+
+const $ = (i) => document.getElementById(i);
+const MARK = { true: '✓', false: '✗' };
+let last = null;
+
+const load = () => { $('in').value = JSON.stringify(EX[$('ex').value], null, 2); $('out').style.display = 'none'; };
+$('load').onclick = load; $('ex').onchange = load; load();
+
+$('run').onclick = () => {
+  let m;
+  try { m = JSON.parse($('in').value); }
+  catch (e) { $('out').className = 'verdict VOID'; $('out').style.display = 'block';
+    $('out').innerHTML = `<div class="vhead">not JSON</div><p class="says">${String(e.message)}</p>`; return; }
+  const v = rule(m); last = v;
+  const k = v.kappa || {};
+  $('out').className = 'verdict ' + v.verdict;
+  $('out').style.display = 'block';
+  $('out').innerHTML =
+    `<div class="vhead">${v.verdict}</div><p class="says">${v.says}</p>` +
+    (k.of ? `<p class="kband">κ <b>${k.kappa}</b> · ${k.held} of ${k.of} checks held · target ${k.target} · band <b>${k.band}</b>${k.atKappa ? ' · at or above κ' : ' · below κ'}</p>` : '') +
+    `<div class="chk">` + v.checks.map((c) => {
+      const cls = c.ok === true ? 'pass' : c.ok === false ? 'fail' : 'skip';
+      const mark = c.ok === null ? '·' : MARK[c.ok];
+      return `<div class="c ${cls}"><div class="m">${mark}</div><div class="n">${c.id}</div><div class="w">${c.ok === null ? 'not run — ' + c.why : c.why}<span class="seed">${c.seed || ''}</span></div></div>`;
+    }).join('') + `</div>`;
+};
+
+$('save').onclick = () => {
+  if (!last) return;
+  const blob = new Blob([JSON.stringify(last, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `ruler-verdict-${last.verdict.toLowerCase()}.json`;
+  a.click(); URL.revokeObjectURL(a.href);
+};
+</script></body></html>

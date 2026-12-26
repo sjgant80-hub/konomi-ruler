@@ -1,0 +1,15 @@
+name: gate
+on: [push, pull_request]
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: tests
+        run: node --test
+      - name: the six historical cases still rule the same way
+        run: node reds.mjs
+      - name: mutation gate on the kernel
+        run: node .witness/witness.mjs mutate kernel.mjs --test "node --test kernel.test.mjs"

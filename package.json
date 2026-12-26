@@ -1,0 +1,10 @@
+{
+  "name": "konomi-ruler",
+  "version": "1.0.0",
+  "description": "A gate on measurements: seven checks decide whether a measurement may carry a verdict at all.",
+  "type": "module",
+  "main": "kernel.mjs",
+  "scripts": { "test": "node --test", "reds": "node reds.mjs" },
+  "license": "MIT",
+  "files": ["kernel.mjs", "reds.mjs", "index.html", "README.md"]
+}

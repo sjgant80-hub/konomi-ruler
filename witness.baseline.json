@@ -1,0 +1,8 @@
+[
+  {
+    "line": 164,
+    "mutation": ">= → >",
+    "snippet": "band: bandOf(kv), atKappa: kv >= KAPPA };",
+    "reason": "Provably equivalent, by irrationality rather than by argument. kv is always heldChecks/checkable, and checkable is bounded by the seven checks, so kv is a rational p/q with q <= 7. KAPPA is (sqrt(5)-1)/2, irrational. A rational can never equal an irrational, so kv === KAPPA is unreachable on every possible input and >= and > return the same value for all of them. Verified by exhaustion over all 36 reachable ratios (q from 1 to 7, p from 0 to q): none equals KAPPA. The three bandOf thresholds ARE reachable exactly and are pinned directly in kernel.test.mjs, so this exemption covers only the atKappa flag, never the band."
+  }
+]
