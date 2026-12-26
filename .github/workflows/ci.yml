@@ -3,12 +3,19 @@ on: [push, pull_request]
 jobs:
   gate:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '22', '24']
+    name: gate on node ${{ matrix.node }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '20' }
+        with: { node-version: '${{ matrix.node }}' }
       - name: tests
         run: node --test
+      - name: the exact command the gate runs for its own baseline
+        run: node --test kernel.test.mjs
       - name: the six historical cases still rule the same way
         run: node reds.mjs
       - name: mutation gate on the kernel
