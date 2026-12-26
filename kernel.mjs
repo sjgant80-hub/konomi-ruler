@@ -11,7 +11,8 @@
 //
 // So a measurement does not get to produce a verdict until it survives all seven. Pure, total, no deps,
 // no clock, no network: the same input always gives the same verdict, here or in anyone else's copy.
-export const V = 'konomi-ruler/1';
+export const V = 'konomi-ruler/2';
+export const VERDICTS = Object.freeze(['MEASURED', 'INSUFFICIENT-EVIDENCE', 'RULER-FAULT', 'VOID', 'IDENTITY']);
 export const KAPPA = 0.6180339887498949;
 
 // EVERY CHECK IS THE SEED'S, NOT MINE. Where each one is already written:
@@ -30,7 +31,10 @@ const arr = (x) => (Array.isArray(x) ? x : []);
 export const str = (x) => { if (typeof x === 'string') return x; if (x == null) return ''; try { return String(x); } catch { return ''; } };
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const nums = (xs) => arr(xs).map(num).filter((x) => x !== null);
-export const ratios = (xs) => { const o = []; for (let i = 1; i < xs.length; i++) { if (xs[i - 1] === 0) continue; o.push(xs[i] / xs[i - 1]); } return o; };
+// A zero predecessor does not mean "no change" — it means the RATIO IS UNDEFINED while the value plainly
+// moved. Reporting it as absent let 0 -> 5 read as constant work. (Nexus, 2026-12-26, finding 3.)
+export const ratios = (xs) => { const o = []; for (let i = 1; i < xs.length; i++) { o.push(xs[i - 1] === 0 ? (xs[i] === 0 ? 1 : null) : xs[i] / xs[i - 1]); } return o; };
+export const moved = (xs) => ratios(xs).some((r) => r === null || Math.abs(r - 1) > 1e-9);
 export const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 export const near = (a, b, tol) => Math.abs(a - b) <= tol;
 
@@ -40,27 +44,34 @@ export const near = (a, b, tol) => Math.abs(a - b) <= tol;
 export function workCheck(series) {
   const work = nums(arr(series).map((p) => (isObj(p) ? p.work : null)));
   if (work.length < 2) return { id: 'work', ok: null, why: 'no work count given per point, so the denominator cannot be checked' };
-  const r = ratios(work);
-  const moved = r.some((x) => !near(x, 1, 1e-9));
+  const didMove = moved(work);
+  const undef = ratios(work).includes(null);
   const divides = arr(series).every((p) => isObj(p) && p.perWork === true);
-  if (moved && !divides) {
-    return { id: 'work', ok: false, why: `work per point is not constant (${work.join(' → ')}) and the measure does not divide by it: it reads more work as more cost` };
+  if (didMove && !divides) {
+    return { id: 'work', ok: false, asserted: [], why: `work per point is not constant (${work.join(' → ')})${undef ? ' — and at least one step is a ratio from zero, which is undefined rather than unchanged' : ''} and the measure does not divide by it: it reads more work as more cost` };
   }
-  return { id: 'work', ok: true, why: moved ? 'work moves across the series and the measure divides by it' : 'work is constant across the series' };
+  return { id: 'work', ok: true, asserted: didMove ? ['perWork'] : [], why: didMove ? 'work moves across the series and the measure is DECLARED to divide by it (perWork is the submitter\'s assertion, not verified here)' : 'work is constant across the series' };
 }
 
 /** 2 · SATURATION — every point must still be held by its substrate. A point whose capacity exceeds what
  *  it actually holds is measuring empty air. L06 depth 3: 4,791 of 5,832 leaves holding. */
 export function saturationCheck(series) {
-  const bad = [];
+  const bad = [], unusable = [];
+  let comparable = 0;
   for (const p of arr(series)) {
     if (!isObj(p)) continue;
     const cap = num(p.capacity), held = num(p.holding);
-    if (cap === null || held === null || cap === 0) continue;
+    if (cap === null && held === null) continue;
+    // capacity WITHOUT occupancy is missing evidence, not a pass. (Nexus, 2026-12-26, finding 4.)
+    if (cap === null || held === null) { unusable.push(`${str(p.at) || '?'} gives ${cap === null ? 'occupancy but no capacity' : 'capacity but no occupancy'}`); continue; }
+    if (cap <= 0) { unusable.push(`${str(p.at) || '?'} has a capacity of ${cap}, which cannot be a share`); continue; }
+    comparable++;
     const share = held / cap;
     if (share < 1 - 1e-9) bad.push(`${str(p.at) || '?'} holds ${held} of ${cap} (${(share * 100).toFixed(1)}%)`);
   }
-  if (!arr(series).some((p) => isObj(p) && num(p.capacity) !== null)) return { id: 'saturation', ok: null, why: 'no capacity given per point' };
+  if (unusable.length && !comparable) return { id: 'saturation', ok: null, why: `nothing comparable: ${unusable.join('; ')}` };
+  if (!comparable) return { id: 'saturation', ok: null, why: 'no point gives both a capacity and an occupancy' };
+  if (unusable.length) return { id: 'saturation', ok: null, why: `${comparable} point(s) comparable but evidence is incomplete: ${unusable.join('; ')} — a partial series cannot clear this check` };
   return bad.length
     ? { id: 'saturation', ok: false, why: `the substrate does not hold at every point: ${bad.join('; ')} — those points measure empty air` }
     : { id: 'saturation', ok: true, why: 'every point is fully held by its substrate' };
@@ -150,30 +161,67 @@ export function rule(m) {
     identityCheck(o.claim),
   ].map((c) => ({ ...c, seed: PROVENANCE[c.id] }));
   const failed = checks.filter((c) => c.ok === false);
-  const notRun = checks.filter((c) => c.ok === null);
-  const heldChecks = checks.filter((c) => c.ok === true);
   const ids = failed.map((c) => c.id);
+
+  // ── EVIDENCE COVERAGE, separate from validation success. (Nexus, 2026-12-26, findings 1 and 2.)
+  // The first version of this kernel gave {} a verdict of MEASURED at kappa 1.000, band gold: one check
+  // passed, six never ran, and the ratio was taken over the ones that ran. A tool whose whole purpose is
+  // "missing evidence is not evidence of success" awarded gold to an empty measurement — and a test in
+  // this repository asserted that behaviour was correct, which is why 72 of 73 mutants died on a kernel
+  // with a logic hole. Mutation coverage proves the tests notice changes, not that the behaviour is right.
+  //
+  // So the two are now measured apart:
+  //   validation = passed / executed      how much of what ran, held
+  //   coverage   = executed / applicable  how much of what matters, ran
+  // and MEASURED requires coverage of 1: every applicable check actually executed. Anything less is
+  // INSUFFICIENT-EVIDENCE, which names the gap instead of scoring around it.
+  //
+  // `applicable` defaults to ALL SEVEN, so silence costs you. An experiment may narrow it — some checks
+  // genuinely do not apply, a partially-utilised system being a valid subject when utilisation is the
+  // thing under study — but narrowing is the submitter's ASSERTION and is reported as one, never as a
+  // property this kernel verified.
+  const ALL = checks.map((c) => c.id);
+  const declared = arr(o.applicable).map(str).filter((x) => ALL.includes(x));
+  const applicable = declared.length ? declared : ALL;
+  const notApplicable = ALL.filter((x) => !applicable.includes(x));
+  const relevant = checks.filter((c) => applicable.includes(c.id));
+  const notRun = relevant.filter((c) => c.ok === null);
+  const executed = relevant.filter((c) => c.ok !== null);
+  const cov = applicable.length === 0 ? 0 : executed.length / applicable.length;
+  const evidence = {
+    applicable: applicable.length, executed: executed.length, missing: notRun.map((c) => c.id),
+    coverage: +cov.toFixed(4), complete: cov >= 1 - 1e-9,
+    narrowedBySubmitter: declared.length > 0, notApplicable,
+  };
 
   // S26 THE MATURITY RULE, applied to a measurement instead of to the five solids:
   //   heldSolids = count( phase[s] >= kappa )  ·  matured <=> heldSolids = 5
   // How much of this measurement is HELD, read against kappa. The seed does not grade all-or-nothing
   // and neither does this: a measurement sits somewhere on the kappa band.
-  const checkable = heldChecks.length + failed.length;
-  const kv = checkable === 0 ? 0 : heldChecks.length / checkable;
-  const kappa = { held: heldChecks.length, of: checkable, kappa: +kv.toFixed(4), target: +KAPPA.toFixed(4),
-    band: bandOf(kv), atKappa: kv >= KAPPA };
+  const heldRelevant = relevant.filter((c) => c.ok === true);
+  const kv = executed.length === 0 ? 0 : heldRelevant.length / executed.length;
+  // kappa is a READING of what ran, never the verdict, and it is explicitly not a validated acceptance
+  // threshold: 0.618 is a convention of this architecture and has not been calibrated against known-valid
+  // and known-invalid experiments. (Nexus, 2026-12-26, finding 8.) Reported, labelled, not relied on.
+  const kappa = { held: heldRelevant.length, of: executed.length, kappa: +kv.toFixed(4), target: +KAPPA.toFixed(4),
+    band: bandOf(kv), atKappa: kv >= KAPPA, isAcceptanceThreshold: false,
+    note: 'a reading of the checks that RAN, not a verdict; 0.618 is this architecture\'s convention and is not calibrated as an acceptance threshold' };
   let verdict = 'MEASURED';
   if (ids.includes('identity') || ids.includes('commutes')) verdict = 'IDENTITY';
   else if (ids.includes('rivals') || ids.includes('control')) verdict = 'VOID';
   else if (ids.length) verdict = 'RULER-FAULT';
+  else if (!evidence.complete) verdict = 'INSUFFICIENT-EVIDENCE';
   return {
-    v: V, verdict, name: str(o.name), kappa,
+    v: V, verdict, name: str(o.name), evidence, kappa,
+    asserted: checks.flatMap((c) => arr(c.asserted).map((a) => ({ check: c.id, flag: a }))),
     passed: checks.filter((c) => c.ok === true).map((c) => c.id),
     failed: failed.map((c) => ({ id: c.id, why: c.why })),
     notRun: notRun.map((c) => c.id),
     checks,
-    says: verdict === 'MEASURED'
-      ? 'every check that could run, passed: this measurement may carry a verdict'
+    says: verdict === 'INSUFFICIENT-EVIDENCE'
+      ? `only ${executed.length} of ${applicable.length} applicable checks ran (missing: ${evidence.missing.join(', ') || 'none'}): missing evidence is not a successful measurement`
+      : verdict === 'MEASURED'
+      ? 'every applicable check ran and passed: this measurement may carry a verdict'
       : verdict === 'RULER-FAULT' ? 'the apparatus is wrong, not the thing: fix the ruler and measure again'
       : verdict === 'VOID' ? 'this measurement cannot tell its claim from a rival or a control'
       : 'this is true by construction or the operation is a detour: it is not evidence',

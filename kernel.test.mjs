@@ -149,8 +149,8 @@ test('total: no shape of garbage throws', () => {
     assert.doesNotThrow(() => K.identityCheck(j));
   }
 });
-test('total: a verdict is always one of the four', () => {
-  for (const j of [null, {}, { claim: null }, 42]) assert.ok(['MEASURED', 'RULER-FAULT', 'VOID', 'IDENTITY'].includes(K.rule(j).verdict));
+test('total: a verdict is always one of the five', () => {
+  for (const j of [null, {}, { claim: null }, 42, [], 'x']) assert.ok(K.VERDICTS.includes(K.rule(j).verdict), 'got ' + K.rule(j).verdict);
 });
 
 // ── THE BOUNDARY SUITE ──────────────────────────────────────────────────────
@@ -178,9 +178,12 @@ test('work: EXACTLY two points is enough to check, one is not', () => {
 test('saturation: holding EXACTLY equal to capacity passes, one short fails', () => {
   assert.equal(K.saturationCheck([{ at: 'x', capacity: 100, holding: 100 }]).ok, true);
   assert.equal(K.saturationCheck([{ at: 'x', capacity: 100, holding: 99 }]).ok, false);
-  // a zero-capacity point is SKIPPED, but capacity was still given, so the check runs and finds nothing unheld
-  assert.equal(K.saturationCheck([{ at: 'x', capacity: 0, holding: 0 }]).ok, true, 'zero capacity skips the point, not the check');
+  // zero capacity cannot be a share, so it is unusable evidence rather than a silent pass
+  assert.equal(K.saturationCheck([{ at: 'x', capacity: 0, holding: 0 }]).ok, null, 'zero capacity is unusable, not a pass');
+  assert.equal(K.saturationCheck([{ at: 'x', capacity: -5, holding: 1 }]).ok, null, 'negative capacity is unusable');
   assert.equal(K.saturationCheck([{ at: 'x' }]).ok, null, 'no capacity at all is nothing to check');
+  assert.equal(K.saturationCheck([{ at: 'a', capacity: 10, holding: 10 }, { at: 'b', capacity: 10 }]).ok, null,
+    'one comparable point and one incomplete point cannot clear it either');
 });
 
 test('precondition: quality EXACTLY flat passes — only a fall fails', () => {
@@ -267,11 +270,14 @@ test('isObj: an array is not an object here — a claim array cannot declare an 
   assert.equal(K.identityCheck({ byConstruction: true }).ok, false);
 });
 
-test('ratios: a zero predecessor is skipped, not divided by', () => {
-  // work [0, 5] — the only ratio would divide by zero, so none is formed and work reads constant
+test('work: 0 -> 5 MOVED, even though the ratio is undefined (Nexus finding 3)', () => {
+  // the first version skipped zero predecessors, so this read as constant work and passed. It is not
+  // constant: the work plainly changed and only the RATIO is undefined.
   const r = K.workCheck([{ work: 0 }, { work: 5 }]);
-  assert.equal(r.ok, true);
-  assert.match(r.why, /constant/);
+  assert.equal(r.ok, false, 'movement without division by it is a fault, undefined ratio or not');
+  assert.match(r.why, /0 → 5/);
+  assert.match(r.why, /undefined rather than unchanged/);
+  assert.equal(K.workCheck([{ work: 0, perWork: true }, { work: 5, perWork: true }]).ok, true, 'declared per-work is fine');
 });
 
 test('ratios: the series is read forwards — later over earlier', () => {
@@ -330,7 +336,10 @@ test('ratios: later over earlier, zero predecessors skipped', () => {
   assert.deepEqual(K.ratios([2, 4, 8]), [2, 2], 'forwards, not backwards');
   assert.deepEqual(K.ratios([1, 3]), [3]);
   assert.deepEqual(K.ratios([4, 2]), [0.5], 'a fall is a ratio under one');
-  assert.deepEqual(K.ratios([0, 5]), [], 'a zero predecessor forms no ratio');
+  assert.deepEqual(K.ratios([0, 5]), [null], 'a zero predecessor gives an UNDEFINED ratio, not an absent one');
+  assert.deepEqual(K.ratios([0, 0]), [1], 'zero to zero did not move');
+  assert.equal(K.moved([0, 5]), true, 'and an undefined ratio still counts as movement');
+  assert.equal(K.moved([3, 3]), false);
   assert.deepEqual(K.ratios([5, 0]), [0], 'a zero successor does');
   assert.deepEqual(K.ratios([7]), [], 'one point, no ratios');
   assert.deepEqual(K.ratios([]), []);
@@ -371,9 +380,9 @@ test('saturation: share EXACTLY at the epsilon boundary is still held', () => {
   assert.equal(K.saturationCheck([{ at: 'x', capacity: 1e9, holding: 1e9 - 1 }]).ok, true, '1 - 1e-9 is not under it');
   assert.equal(K.saturationCheck([{ at: 'x', capacity: 1e8, holding: 1e8 - 1 }]).ok, false, '1 - 1e-8 is');
   assert.equal(K.saturationCheck([{ at: 'x', capacity: 10, holding: 11 }]).ok, true, 'holding over capacity is not unheld');
-  assert.equal(K.saturationCheck([{ capacity: null, holding: 5 }]).ok, null, 'capacity null alone');
-  // capacity WAS given, so the check runs; that one point is skipped and nothing unheld is found
-  assert.equal(K.saturationCheck([{ capacity: 5, holding: null }]).ok, true, 'holding null skips the point, not the check');
+  assert.equal(K.saturationCheck([{ capacity: null, holding: 5 }]).ok, null, 'occupancy without capacity is also missing evidence');
+  // capacity without occupancy is MISSING EVIDENCE, never a pass (Nexus finding 4)
+  assert.equal(K.saturationCheck([{ capacity: 5, holding: null }]).ok, null, 'capacity alone cannot clear this check');
 });
 
 test('precondition: a fall EXACTLY at the epsilon boundary still holds', () => {
@@ -411,19 +420,145 @@ test('identity: a by-construction claim with no "what" still names something', (
 
 test('says: each verdict carries its own sentence, and they differ', () => {
   const says = {};
-  says.MEASURED = K.rule({ claim: { byConstruction: false } }).says;
-  says['RULER-FAULT'] = K.rule({ series: [{ work: 9 }, { work: 18 }], claim: { byConstruction: false } }).says;
-  says.VOID = K.rule({ measured: 1, controls: [{ name: 'p', score: 99, plausible: true }], minRatio: 1.5, claim: { byConstruction: false } }).says;
-  says.IDENTITY = K.rule({ claim: { byConstruction: true } }).says;
+  says.MEASURED = K.rule({ applicable: ['identity'], claim: { byConstruction: false } }).says;
+  says['RULER-FAULT'] = K.rule({ applicable: ['work', 'identity'], series: [{ work: 9 }, { work: 18 }], claim: { byConstruction: false } }).says;
+  says.VOID = K.rule({ applicable: ['control', 'identity'], measured: 1, controls: [{ name: 'p', score: 99, plausible: true }], minRatio: 1.5, claim: { byConstruction: false } }).says;
+  says.IDENTITY = K.rule({ applicable: ['identity'], claim: { byConstruction: true } }).says;
   assert.match(says.MEASURED, /may carry a verdict/);
   assert.match(says['RULER-FAULT'], /apparatus is wrong/);
   assert.match(says.VOID, /cannot tell its claim/);
   assert.match(says.IDENTITY, /not evidence/);
-  assert.equal(new Set(Object.values(says)).size, 4, 'four distinct sentences');
+  says['INSUFFICIENT-EVIDENCE'] = K.rule({}).says;
+  assert.match(says['INSUFFICIENT-EVIDENCE'], /missing evidence is not a successful measurement/);
+  assert.equal(new Set(Object.values(says)).size, 5, 'five distinct sentences');
 });
 
 test('saturation: an unheld point with no name is reported as "?"', () => {
   const r = K.saturationCheck([{ capacity: 100, holding: 99 }]);   // no `at`
   assert.equal(r.ok, false);
   assert.match(r.why, /\? holds 99 of 100/, 'a nameless point still names itself');
+});
+
+// ── NEXUS'S FINDINGS, PINNED ────────────────────────────────────────────────
+// Found by Nexus (Gary W. Floyd's system) on 2026-12-26, against the live page.
+// Every one reproduced exactly here before it was fixed. These tests exist so the
+// same hole cannot reopen — and because the earlier tests ASSERTED the holes were
+// correct, which is how 72 of 73 mutants died on a kernel with a logic fault.
+
+test('NEXUS 1: an empty measurement is INSUFFICIENT-EVIDENCE, never gold', () => {
+  const v = K.rule({});
+  assert.equal(v.verdict, 'INSUFFICIENT-EVIDENCE', 'the first version returned MEASURED at kappa 1.000, band gold');
+  assert.equal(v.evidence.executed, 1);
+  assert.equal(v.evidence.applicable, 7, 'silence does not narrow what applies');
+  assert.equal(v.evidence.coverage, 0.1429);
+  assert.equal(v.evidence.complete, false);
+  assert.equal(v.evidence.missing.length, 6);
+  assert.match(v.says, /missing evidence is not a successful measurement/);
+});
+
+test('NEXUS 2: coverage and validation are separate numbers', () => {
+  // everything that ran, passed — but only two of seven ran
+  const v = K.rule({ series: [{ at: 'a', work: 5, capacity: 9, holding: 9, quality: 0.5 }, { at: 'b', work: 5, capacity: 9, holding: 9, quality: 0.6 }], claim: { byConstruction: false } });
+  assert.equal(v.kappa.kappa, 1, 'validation: all four that ran, held');
+  assert.ok(v.evidence.coverage < 1, 'coverage: not everything applicable ran');
+  assert.equal(v.verdict, 'INSUFFICIENT-EVIDENCE', 'a perfect validation rate over partial evidence is not MEASURED');
+});
+
+test('NEXUS 2b: MEASURED needs EVERY applicable check to have run', () => {
+  const full = K.rule({
+    series: [{ at: 'a', work: 5, perWork: true, capacity: 9, holding: 9, quality: 0.5 }, { at: 'b', work: 5, perWork: true, capacity: 9, holding: 9, quality: 0.6 }],
+    candidate: { error: 0.02 }, rivals: [{ name: 'r', error: 0.9 }], margin: 0.02, spread: 0.5,
+    measured: 900, controls: [{ name: 'p', score: 100, plausible: true }], minRatio: 1.5,
+    withOp: 2, withoutOp: 1, claim: { what: 'real', byConstruction: false },
+  });
+  assert.equal(full.evidence.coverage, 1);
+  assert.equal(full.evidence.complete, true);
+  assert.equal(full.verdict, 'MEASURED');
+});
+
+test('NEXUS 2c: narrowing what applies is recorded as the SUBMITTER\'s assertion', () => {
+  const v = K.rule({ applicable: ['identity'], claim: { byConstruction: false } });
+  assert.equal(v.verdict, 'MEASURED', 'one applicable check, and it ran');
+  assert.equal(v.evidence.narrowedBySubmitter, true, 'and the narrowing is on the record');
+  assert.equal(v.evidence.notApplicable.length, 6);
+  assert.equal(K.rule({ claim: { byConstruction: false } }).evidence.narrowedBySubmitter, false);
+  // a bogus narrowing cannot smuggle in checks that do not exist
+  assert.equal(K.rule({ applicable: ['nonsense'], claim: { byConstruction: false } }).evidence.applicable, 7);
+});
+
+test('NEXUS 5: trusted flags are reported as asserted, not as verified', () => {
+  const v = K.rule({ series: [{ work: 1, perWork: true }, { work: 9, perWork: true }], claim: { byConstruction: false } });
+  assert.ok(v.asserted.some((a) => a.flag === 'perWork' && a.check === 'work'), 'perWork was trusted and says so');
+  const none = K.rule({ series: [{ work: 5 }, { work: 5 }], claim: { byConstruction: false } });
+  assert.equal(none.asserted.length, 0, 'nothing was trusted when nothing moved');
+});
+
+test('NEXUS 8: kappa declares it is not an acceptance threshold', () => {
+  const v = K.rule({});
+  assert.equal(v.kappa.isAcceptanceThreshold, false);
+  assert.match(v.kappa.note, /not calibrated as an acceptance threshold/);
+  assert.equal(v.kappa.target, 0.618, 'still reported, just not relied on');
+});
+
+test('NEXUS: the three reported inputs, exactly as sent', () => {
+  assert.equal(K.rule({}).verdict, 'INSUFFICIENT-EVIDENCE');
+  assert.equal(K.rule({ series: [{ work: 0 }, { work: 5 }] }).verdict, 'RULER-FAULT');
+  assert.equal(K.rule({ series: [{ capacity: 5, holding: null }] }).verdict, 'INSUFFICIENT-EVIDENCE');
+});
+
+// ── THE v2 BOUNDARY SUITE ───────────────────────────────────────────────────
+// The coverage rewrite added 7 mutants and left 9 alive. Same lesson as the first
+// time: thresholds and one-sided guards need inputs that sit exactly on them.
+
+test('moved: the epsilon boundary, as close to it as a double allows', () => {
+  // The EXACT boundary |r-1| === 1e-9 is unreachable: doubles near 1.0 are spaced by 2^-52 and r-1 is
+  // exact there, so hitting it needs r === 1+1e-9 exactly, which rounds to a double whose difference is
+  // 1.0000000827e-9. So the two sides are tested as close as the format permits.
+  assert.equal(Math.abs((1 + 1e-9) - 1) > 1e-9, true, 'the nearest double above lands just over');
+  assert.equal(K.moved([1, 1 + 1e-9]), true, 'just over epsilon is movement');
+  assert.equal(K.moved([1, 1 + 5e-10]), false, 'half an epsilon is not');
+  assert.equal(K.moved([1e8, 1e8 + 1]), true, '1e-8 is');
+  assert.equal(K.moved([5, 5]), false);
+  assert.equal(K.moved([0, 0]), false, 'zero to zero did not move');
+  assert.equal(K.moved([0, 1]), true, 'an undefined ratio is movement');
+});
+
+test('saturation: a point giving NEITHER capacity nor occupancy is skipped entirely', () => {
+  const r = K.saturationCheck([{ at: 'empty' }]);
+  assert.equal(r.ok, null);
+  assert.match(r.why, /no point gives both/, 'skipped, not counted as unusable evidence');
+  assert.ok(!/empty/.test(r.why), 'and it is not named as a problem');
+});
+
+test('saturation: each one-sided point is named for WHICH half is missing', () => {
+  const noHold = K.saturationCheck([{ at: 'a', capacity: 5, holding: null }]);
+  assert.equal(noHold.ok, null);
+  assert.match(noHold.why, /capacity but no occupancy/);
+  const noCap = K.saturationCheck([{ at: 'b', capacity: null, holding: 5 }]);
+  assert.equal(noCap.ok, null);
+  assert.match(noCap.why, /occupancy but no capacity/);
+});
+
+test('saturation: an unusable point with no name is reported as "?"', () => {
+  const r = K.saturationCheck([{ capacity: 0, holding: 3 }]);
+  assert.equal(r.ok, null);
+  assert.match(r.why, /\? has a capacity of 0/);
+});
+
+test('saturation: comparable AND unusable together is "incomplete", not "nothing comparable"', () => {
+  const r = K.saturationCheck([{ at: 'good', capacity: 10, holding: 10 }, { at: 'half', capacity: 10 }]);
+  assert.equal(r.ok, null);
+  assert.match(r.why, /1 point\(s\) comparable but evidence is incomplete/);
+  assert.ok(!/nothing comparable/.test(r.why), 'one good point means something WAS comparable');
+  const none = K.saturationCheck([{ at: 'half', capacity: 10 }]);
+  assert.match(none.why, /nothing comparable/);
+});
+
+test('saturation: a ONE-SIDED point with no name is also reported as "?"', () => {
+  // line 66's branch, not line 67's: capacity present, occupancy missing, no label
+  const r = K.saturationCheck([{ capacity: 5, holding: null }]);
+  assert.equal(r.ok, null);
+  assert.match(r.why, /\? gives capacity but no occupancy/);
+  const r2 = K.saturationCheck([{ capacity: null, holding: 5 }]);
+  assert.match(r2.why, /\? gives occupancy but no capacity/);
 });

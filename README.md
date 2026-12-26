@@ -7,11 +7,14 @@ A gate on measurements. Mutation testing gates your *code*; this gates your *num
 Paste a measurement, get one of four verdicts — and a check with nothing to check says **not run**, never **passed**.
 
 ```
-MEASURED      everything checkable passed; this may carry a verdict
-RULER-FAULT   the apparatus is wrong, not the thing
-VOID          it cannot tell its claim from a rival or a control
-IDENTITY      true by construction, or the operation is a detour
+MEASURED               every APPLICABLE check ran and passed
+INSUFFICIENT-EVIDENCE  not everything applicable ran — and that is not a pass
+RULER-FAULT            the apparatus is wrong, not the thing
+VOID                   it cannot tell its claim from a rival or a control
+IDENTITY               true by construction, or the operation is a detour
 ```
+
+**Coverage is measured apart from validation.** `validation = passed / executed`, `coverage = executed / applicable`, and MEASURED requires coverage of 1. `applicable` defaults to all seven, so silence costs you; narrowing it is recorded as the submitter's assertion, never a verified property.
 
 Pure and total: no clock, no network, no model, no dependencies. Same input, same verdict, in this page or anyone else's copy. A hostile or empty input yields a verdict rather than a crash.
 
@@ -79,6 +82,25 @@ Every verdict carries a reading: how many checks were **held** out of those that
 ## Provenance
 
 Every check is sourced, not invented. `PROVENANCE` in `kernel.mjs` names where each one is already written in the architecture it serves.
+
+## v2 — found by a second mind
+
+Version 1 gave `{}` a verdict of **MEASURED, κ 1.000, band gold**: one check passed, six never ran, and the score was taken over the ones that ran. A tool whose whole purpose is *missing evidence is not evidence* awarded gold to an empty measurement — **and a test in this repository asserted that behaviour was correct**, which is how 72 of 73 mutants died on a kernel with a logic hole.
+
+Found by **Nexus** (Gary W. Floyd's system) on 2026-12-26, against the live page. Reproduced exactly, then fixed:
+
+| finding | now |
+|---|---|
+| `{}` scored gold | **INSUFFICIENT-EVIDENCE**, coverage 1 of 7, missing checks named |
+| missing evidence counted as success | coverage and validation measured apart; MEASURED needs coverage 1 |
+| `work: 0 → 5` read as constant | a zero predecessor is an **undefined** ratio, not an absent one — it moved |
+| capacity without occupancy passed | **NOT RUN**; zero and negative capacity reported unusable |
+| declared flags read as verified | every verdict carries an `asserted` list naming what was trusted |
+| why 0.618? | κ carries `isAcceptanceThreshold: false` — a convention, **not calibrated** |
+
+Carried, not done: sealing the experimental specification apart from the results (units, configuration, baselines, raw-evidence hashes), and letting the experimental contract decide whether identical output really means an operation is unnecessary — an operation can commute on output and still win on latency, memory or power.
+
+**Mutation testing has no outside.** It proves the tests notice changes to the implemented behaviour; when the tests and the code encode the same wrong assumption it reports clean. A different mind with different priors is the only thing that catches a specification error.
 
 ## Proof
 
